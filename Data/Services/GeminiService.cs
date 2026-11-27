@@ -15,6 +15,7 @@ public class GeminiService : IQuestionGeneratorService
 {
     private readonly string _apiKey;
     private readonly HttpClient _httpClient;
+    private readonly int _initialDelayMilliseconds;
 
     private const string GeminiApiBaseUrl = "https://generativelanguage.googleapis.com/v1beta/models/";
     private const string DefaultGeminiModelName = "gemini-2.5-flash";
@@ -27,15 +28,16 @@ public class GeminiService : IQuestionGeneratorService
     };
 
     // A meglévő regisztráció (new GeminiService(apiKey)) változtatás nélkül működik tovább.
-    public GeminiService(string apiKey) : this(apiKey, SharedHttpClient)
+    public GeminiService(string apiKey) : this(apiKey, SharedHttpClient, InitialDelayMilliseconds)
     {
     }
 
     // Teszteléshez: mockolt HttpMessageHandlerrel felépített HttpClient adható át.
-    public GeminiService(string apiKey, HttpClient httpClient)
+    public GeminiService(string apiKey, HttpClient httpClient, int initialDelayMilliseconds)
     {
         _apiKey = apiKey;
         _httpClient = httpClient;
+        _initialDelayMilliseconds = initialDelayMilliseconds;
     }
 
     // Átmeneti hiba: túlterhelés vagy szerveroldali hiba. Ezeknél van értelme újrapróbálni.
@@ -86,7 +88,7 @@ public class GeminiService : IQuestionGeneratorService
         // Az API-kulcs fejlécben utazik, így nem kerül be az URL-be (naplók, proxyk).
         string requestUrl = $"{GeminiApiBaseUrl}{actualGeminiModel}:generateContent";
 
-        int delayMilliseconds = InitialDelayMilliseconds;
+        int delayMilliseconds = _initialDelayMilliseconds;
 
         for (int attempt = 0; attempt <= MaxRetries; attempt++)
         {
@@ -146,13 +148,38 @@ public class GeminiService : IQuestionGeneratorService
         throw new Exception("A Gemini API nem elérhető. Próbáld újra később.");
     }
 
-    public async Task<List<QuestionAnswerPair>> GenerateQuestionsAsync(string context, QuestionType type, string modelNameOverride = null)
+    private const string CommonQuestionRules = @"
+
+Szabályok:
+- Minden kérdés a szöveg más-más állítására vonatkozzon.
+- Csak a szövegben szereplő információra építs. Ha a szöveg egy miért-kérdésre nem ad okot, ne tegyél fel ilyet.
+- Ne másold szó szerint a szöveg mondatait, fogalmazd át őket.";
+
+    private static string BuildExistingQuestionsBlock(IReadOnlyList<string> existingQuestions)
     {
+        if (existingQuestions == null || existingQuestions.Count == 0)
+        {
+            return string.Empty;
+        }
+
+        var list = string.Join("\n", existingQuestions.Take(30).Select(q => $"- {q}"));
+        return $"\n\nMár meglévő kérdések (ezeket ne ismételd és ne fogalmazd át, más tényekre kérdezz):\n{list}";
+    }
+    public async Task<List<QuestionAnswerPair>> GenerateQuestionsAsync(
+    string context,
+    QuestionType type,
+    string modelNameOverride = null,
+    int questionCount = 3,
+    IReadOnlyList<string> existingQuestions = null)
+    {
+        questionCount = Math.Clamp(questionCount, 1, 10);
+        string existingBlock = BuildExistingQuestionsBlock(existingQuestions);
+
         string prompt = type switch
         {
-            QuestionType.MultipleChoice => GetMultipleChoicePrompt(context),
-            QuestionType.TrueFalse => GetTrueFalsePrompt(context),
-            QuestionType.ShortAnswer => GetShortAnswerPrompt(context),
+            QuestionType.MultipleChoice => GetMultipleChoicePrompt(context, questionCount, existingBlock),
+            QuestionType.TrueFalse => GetTrueFalsePrompt(context, questionCount, existingBlock),
+            QuestionType.ShortAnswer => GetShortAnswerPrompt(context, questionCount, existingBlock),
             _ => throw new ArgumentException($"Ismeretlen kérdéstípus: {type}")
         };
 
@@ -169,10 +196,10 @@ public class GeminiService : IQuestionGeneratorService
 
             if (type == QuestionType.MultipleChoice)
             {
-                return pairs.Where(q => q.WrongAnswers != null && q.WrongAnswers.Count >= 2).Take(3).ToList();
+                return pairs.Where(q => q.WrongAnswers != null && q.WrongAnswers.Count >= 2).Take(questionCount).ToList();
             }
 
-            return pairs.Take(3).ToList();
+            return pairs.Take(questionCount).ToList();
         }
         catch (Exception ex)
         {
@@ -237,13 +264,13 @@ Válaszolj az alábbi JSON struktúrában:
         }
     }
 
-    private string GetMultipleChoicePrompt(string context)
+    private string GetMultipleChoicePrompt(string context, int questionCount, string existingBlock)
     {
-        return $@"A megadott szöveg alapján generálj pontosan 3 darab feleletválasztós kérdés-válasz párt.
+        return $@"A megadott szöveg alapján generálj pontosan {questionCount} darab feleletválasztós kérdés-válasz párt.
 A válasz kizárólag egy JSON tömb legyen a következő mezőkkel minden elemnél:
 - Question: A kérdés szövege.
 - Answer: A helyes válasz.
-- WrongAnswers: Egy tömb, amely pontosan 3 darab hihető, de hibás választ tartalmaz.
+- WrongAnswers: Egy tömb, amely pontosan 3 darab hihető, de hibás választ tartalmaz (a szöveg más fogalmaiból vagy gyakori tévedésekből, ne triviális alternatívák).
 
 Példa:
 [
@@ -252,33 +279,33 @@ Példa:
     ""Answer"": ""1945-ben"",
     ""WrongAnswers"": [""1939-ben"", ""1956-ban"", ""1914-ben""]
   }}
-]
+]{CommonQuestionRules}{existingBlock}
 
 Szöveg:
 {context}";
     }
 
-    private string GetTrueFalsePrompt(string context)
+    private string GetTrueFalsePrompt(string context, int questionCount, string existingBlock)
     {
-        return $@"A megadott szöveg alapján generálj pontosan 3 darab eldöntendő (Igaz/Hamis) kérdés-válasz párt.
+        return $@"A megadott szöveg alapján generálj pontosan {questionCount} darab eldöntendő (Igaz/Hamis) kérdés-válasz párt.
 A válasz kizárólag egy JSON tömb legyen a következő mezőkkel minden elemnél:
 - Question: Egy egyértelmű állítás (kérdőjel nélkül).
 - Answer: ""IGAZ"" vagy ""HAMIS"".
 - WrongAnswers: Egyetlen elemet tartalmazó tömb: ha az Answer IGAZ, akkor [""HAMIS""], ha az Answer HAMIS, akkor [""IGAZ""].
 
-Arány: körülbelül fele-fele legyen az igaz és hamis állítások száma.
+Arány: körülbelül fele-fele legyen az igaz és hamis állítások száma.{CommonQuestionRules}{existingBlock}
 
 Szöveg:
 {context}";
     }
 
-    private string GetShortAnswerPrompt(string context)
+    private string GetShortAnswerPrompt(string context, int questionCount, string existingBlock)
     {
-        return $@"A megadott szöveg alapján generálj pontosan 3 darab kifejtős (rövid válaszos) kérdés-válasz párt.
+        return $@"A megadott szöveg alapján generálj pontosan {questionCount} darab kifejtős (rövid válaszos) kérdés-válasz párt.
 A válasz kizárólag egy JSON tömb legyen a következő mezőkkel minden elemnél:
-- Question: A kifejtést igénylő kérdés (Miért? Hogyan?).
-- Answer: 1-2 mondatos tömör, helyes mintaválasz a szövegből.
-- WrongAnswers: Üres tömb ([]).
+- Question: A kifejtést igénylő kérdés (Hogyan? Mi a különbség? Mit jelent?).
+- Answer: 1-2 mondatos tömör, helyes mintaválasz a szövegből, saját megfogalmazásban.
+- WrongAnswers: Üres tömb ([]).{CommonQuestionRules}{existingBlock}
 
 Szöveg:
 {context}";

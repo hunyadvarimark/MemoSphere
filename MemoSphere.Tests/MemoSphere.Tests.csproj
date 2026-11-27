@@ -20,6 +20,7 @@
   <ItemGroup>
     <ProjectReference Include="..\MemoSphere.Core\MemoSphere.Core.csproj" />
     <ProjectReference Include="..\MemoSphere\MemoSphere.csproj" />
+	<ProjectReference Include="..\Data\MemoSphere.Data.csproj" />
   </ItemGroup>
 
   <ItemGroup>

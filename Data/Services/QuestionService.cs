@@ -22,6 +22,15 @@ namespace Data.Services
         private readonly string _modelName = "gemini-2.5-flash";
         private const int MaxChunkSizeForBatch = 3000;
         private const int MaxParallelTasks = 3;
+        private const int CharsPerQuestion = 350;     // ennyi karakterenként kérünk egy kérdést a kötegből
+        private const int MinQuestionsPerBatch = 3;
+        private const int MaxQuestionsPerBatch = 8;
+        private static int GetQuestionCount(int batchLength) =>
+    Math.Clamp((int)Math.Ceiling(batchLength / (double)CharsPerQuestion),
+               MinQuestionsPerBatch, MaxQuestionsPerBatch);
+
+        private static string NormalizeForComparison(string text) =>
+            new string((text ?? string.Empty).ToLowerInvariant().Where(char.IsLetterOrDigit).ToArray());
 
         public QuestionService(IUnitOfWork unitofWork,
             IQuestionGeneratorService questionGeneratorService,
@@ -92,6 +101,12 @@ namespace Data.Services
             var questionsToAdd = new List<Question>();
 
             var chunksToProcess = OptimizeChunks(chunks);
+            
+            var existingTexts = (await _unitOfWork.Questions.GetFilteredAsync(
+                    filter: q => q.SourceNoteId == noteId && q.UserId == userId))
+                    .Select(q => q.Text)
+                    .ToList();
+            var existingNormalized = new HashSet<string>(existingTexts.Select(NormalizeForComparison));
 
             Console.WriteLine($"Batch-ek száma az optimalizálás után: {chunksToProcess.Count}");
             for (int i = 0; i < chunksToProcess.Count; i++)
@@ -107,7 +122,9 @@ namespace Data.Services
                 try
                 {
                     string combinedContent = string.Join("\n\n", chunkGroup.Select(c => c.Content));
-                    return await ProcessChunkAsync(combinedContent, note.TopicId, noteId, userId, type);
+                    int questionCount = GetQuestionCount(combinedContent.Length);
+                    return await ProcessChunkAsync(combinedContent, note.TopicId, noteId, userId, type,
+                                                   questionCount, existingTexts, existingNormalized);
                 }
                 finally
                 {
@@ -188,13 +205,16 @@ namespace Data.Services
             return result;
         }
 
-        private async Task<List<Question>> ProcessChunkAsync(string content, int topicId, int noteId, Guid userId, QuestionType type)
+        private async Task<List<Question>> ProcessChunkAsync(
+                    string content, int topicId, int noteId, Guid userId, QuestionType type,
+                    int questionCount, IReadOnlyList<string> existingTexts, HashSet<string> existingNormalized)
         {
             var questions = new List<Question>();
 
             try
             {
-                var qaPairs = await _questionGeneratorService.GenerateQuestionsAsync(content, type, _modelName);
+                var qaPairs = await _questionGeneratorService.GenerateQuestionsAsync(
+                    content, type, _modelName, questionCount, existingTexts);
 
                 if (qaPairs == null || !qaPairs.Any())
                 {
@@ -205,13 +225,11 @@ namespace Data.Services
                 foreach (var pair in qaPairs)
                 {
                     // Validáció
-                    if (type == QuestionType.MultipleChoice && (pair.WrongAnswers == null || pair.WrongAnswers.Count < 2))
+                    if (existingNormalized.Contains(NormalizeForComparison(pair.Question)))
                     {
-                        Console.WriteLine("Nincs elég rossz válasz, kihagyjuk ezt a kérdést.");
-                        continue;
+                        Console.WriteLine("A kérdés már létezik ehhez a jegyzethez, kihagyjuk.");
                     }
-
-                    var question = new Question
+                        var question = new Question
                     {
                         TopicId = topicId,
                         Text = pair.Question,
