@@ -1,97 +1,93 @@
-# 🧠 MemoSphere
+MemoSphere
 
-> **AI-powered study companion** – organize notes, generate quizzes, and track your learning journey.
+MI-támogatású tanulási asszisztens és jegyzetelő szoftver. A jegyzeteidből és importált PDF-eidből automatikusan kérdéseket generál, a kifejtős válaszaidat szemantikusan értékeli, és adaptív módon azokra a témákra irányítja a gyakorlást, ahol a legtöbbet hibázol.
 
-MemoSphere is a sophisticated educational application built with **.NET 9 and WPF**, following the **MVVM architectural pattern**. It empowers users to organize study materials, create interactive quizzes, and utilize **Google's Gemini AI** to automatically generate learning content from their notes.
+A projekt a Pannon Egyetem Műszaki Informatikai Karán, programtervező informatikus BSc szakon készült szakdolgozat (Tanulást segítő jegyzetelő és kérdésgeneráló szoftver) gyakorlati része.
 
----
+Szerző: Hunyadvári Márk · Témavezető: Orosz Ákos · 2026
 
-## ✨ Key Features
+Miért készült?
 
-- **Hierarchical Learning** – Organize knowledge into Subjects, Topics, and detailed Notes.
-- **AI-Driven Quizzes** – Automatically generate multiple-choice and true/false questions using the Gemini AI API.
-- **Smart Dashboard** – Track daily progress and stay focused with an "Active Topics" gamification system.
-- **Cloud Persistence** – Seamless data management using Supabase (PostgreSQL) with Entity Framework Core.
-- **Modern WPF UI** – Clean, responsive interface with customized styles and asynchronous command handling.
+A passzív tanulás (jegyzetek újraolvasása) kevéssé hatékony. A bizonyítottan jobban működő aktív felidézéshez és elosztott ismétléshez viszont rengeteg tanulókártyát és kérdést kellene kézzel összeállítani. A MemoSphere ezt a munkát automatizálja, és a jegyzetelést, a kérdésgenerálást és a gyakorlást egyetlen felületen egyesíti.
 
----
+Főbb funkciók
+Jegyzetelés Markdown és LaTeX szintaxissal, valós idejű előnézettel (WebView2)
+Tantárgy → témakör → jegyzet hierarchia
+PDF import szövegkinyeréssel
+Automatikus kérdésgenerálás a jegyzetekből (Google Gemini API):
+feleletválasztós,
+eldöntendő (igaz/hamis),
+kifejtős kérdések
+Szemantikus válaszértékelés kifejtős kérdéseknél: a modell a forrásjegyzet alapján bírálja el a szabad szöveges választ
+Adaptív gyakorlás: a korábbi hibák és sikerek alapján súlyozott kérdéskiválasztás
+Export / import JSON formátumban
+JWT alapú hitelesítés és hálózati hibatűrés (exponenciális visszalépés)
+Architektúra
 
-## 🛠 Tech Stack
+Háromrétegű, elosztott kliens–szerver felépítés, a Clean Architecture elveit követve:
 
-| Layer | Technology |
-|---|---|
-| Framework | .NET 9 (WPF) |
-| Architecture | MVVM (Model-View-ViewModel) |
-| Database | PostgreSQL via Supabase |
-| ORM | Entity Framework Core (Code First) |
-| AI Integration | Google Gemini API |
-| Design Patterns | Repository Pattern, Unit of Work, Dependency Injection |
+Réteg	Technológia
+Kliens	C#, .NET 9, WPF, MVVM, WebView2
+Háttérrendszer	ASP.NET Core REST API
+Adatelérés	Entity Framework Core
+Adatbázis	PostgreSQL
+Üzemeltetés	Docker, Docker Compose
+MI	Google Gemini API
+CI	GitHub Actions
+Mappaszerkezet
+MemoSphere.sln
+├── MemoSphere/        # WPF kliens (nézetek, ViewModelek, szolgáltatások)
+├── MemoSphere.Api/    # ASP.NET Core REST API, Dockerfile
+├── MemoSphere.Core/   # Domain modellek, interfészek
+├── Data/              # EF Core, repository-k, GeminiService
+├── MemoSphere.Tests/  # Egységtesztek
+└── docker-compose.yml # API + PostgreSQL
+Követelmények
+Docker és Docker Compose (a háttérrendszerhez)
+.NET 9 SDK (a kliens építéséhez és a tesztekhez)
+Windows és a WebView2 Runtime (a WPF kliens miatt)
+Google Gemini API-kulcs (Google AI Studio)
+Telepítés és indítás
+1. Környezeti változók
 
----
+A projekt gyökerében hozz létre egy .env fájlt (a fájl a .gitignore miatt nem kerül verziókezelésbe):
 
-## 📋 Prerequisites
+env
+DB_USER=memosphere
+DB_PASSWORD=egy_eros_jelszo
+DB_NAME=memosphere
+GEMINI_API_KEY=a_te_gemini_api_kulcsod
+JWT_SECRET_KEY=legalabb_32_karakteres_titkos_kulcs
 
-- [.NET 9 SDK](https://dotnet.microsoft.com/download/dotnet/9.0)
-- [Visual Studio 2022](https://visualstudio.microsoft.com/)
-- PowerShell (for environment setup)
-- A [Supabase](https://supabase.com/) project with a PostgreSQL database
-- A [Google Gemini API](https://aistudio.google.com/) key
+Ha valamelyik változó hiányzik, a docker compose hibaüzenettel leáll.
 
----
+2. Háttérrendszer indítása (API + adatbázis)
+bash
+docker compose up -d
+Az adatbázis (PostgreSQL 18) csak a helyi gépről érhető el (127.0.0.1:5432).
+Az API a http://localhost:5000 címen fut.
+Az adatbázis-migrációk automatikusan lefutnak, és az API csak azután indul el, hogy az adatbázis egészségügyi ellenőrzése (healthcheck) sikeres.
+Fejlesztői módban a Swagger felület elérhető: http://localhost:5000/swagger.
 
-## 🔧 Installation & Setup
+Leállítás: docker compose down (az adatok a pgdata kötetben megmaradnak).
 
-API keys and connection strings are managed via environment variables loaded from a `.env` file to keep credentials out of source control.
+3. Kliens indítása
 
-### 1. Clone the repository
+A kliens az API-t a http://localhost:5000/ címen várja.
 
-```bash
-git clone https://github.com/hunyadvarimark/memosphere.git
-cd memosphere
-```
+bash
+dotnet run --project MemoSphere
 
-### 2. Configure environment variables
+Vagy nyisd meg a MemoSphere.sln fájlt Visual Studióban, és indítsd a MemoSphere projektet.
 
-Create a `.env` file in the project root and fill in your credentials:
+Tesztelés
 
-```env
-SUPABASE_URL=your_supabase_url
-SUPABASE_ANON_KEY=your_supabase_anon_key
-SUPABASE_CONNECTION_STRING=your_connection_string
-GEMINI_API_KEY=your_gemini_api_key
-```
+Az egységtesztek (ViewModel, GeminiService, UnitOfWork) valódi hálózati hívás és API-kulcs nélkül, helyettesített HttpClient-tel futnak. A GitHub Actions (.github/workflows/ci-cd.yml) minden push-nál automatikusan lefuttatja őket.
 
-### 3. Run the setup script
-
-Open PowerShell and run the following commands to load the variables for the current session:
-
-```powershell
-Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
-.\setup-env-from-file.ps1
-```
-
-### 4. Initialize the database
-
-Apply EF Core migrations to your Supabase instance via the Package Manager Console:
-
-```powershell
-Update-Database
-```
-
-### 5. Build and run
-
-Open `MemoSphere.sln` in Visual Studio 2022 and press **F5**.
-
----
-
-## 🏗 Project Structure
-
-```
-MemoSphere/
-├── MemoSphere.Core/        # Domain models, Enums, Service interfaces, Repository abstractions
-├── MemoSphere.Data/        # EF Core DbContext, Migrations, Repository implementations,
-│                           # external service logic (Gemini, Supabase)
-└── MemoSphere/             # WPF Views, ViewModels, Converters, UI-specific utilities
-```
-
-
+bash
+dotnet test
+Ismert korlátok
+A jegyzetek feldolgozásra a Google Gemini API-hoz kerülnek, ezért a szoftver bizalmas anyagokhoz nem alkalmas.
+A generált kérdések minőségét nem ellenőrzi automatikus lépés, ezért a kérdések szerkeszthetők és törölhetők.
+A jelenlegi változat önüzemeltetett, a telepítő saját API-kulcsával működik. Kvótakezelés és felhasználónkénti limit nincs.
+A kliens az API címét jelenleg fixen http://localhost:5000/ értékre állítja.
